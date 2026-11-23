@@ -618,14 +618,16 @@ export function buildRerankSystemPrompt(count: number): string {
 
 Grade EVERY numbered Pokemon against the person, comparing the pictures directly. Grade each panel on its own merits — never let its number or position influence the grade.
 
+No Pokemon looks exactly like a human, so grade on the scale of how close a Pokemon CAN come to a person: 3 means as close as any Pokemon gets on that feature (a hair-like head with the same bangs, the same crescent smiling eyes), not "identical". Grading every panel 0 or 1 because none is a human throws away the comparison this step exists for.
+
 Per-feature grades, 0-3 (0 = nothing in common, 1 = slight, 2 = clear, 3 = striking):
-- "hair": hairstyle and hair colour vs the Pokemon's ears, crest, head shape, fur on the head
+- "hair": hairstyle SHAPE (length, bangs, parting, volume) vs the Pokemon's ears, crest, head shape, fur on the head — colour belongs to "colors", never here
 - "eyes": eye shape and eyebrows
 - "face": face/head silhouette and proportions (long, oval, round, angular)
 - "colors": the person's hair and skin colours vs the Pokemon's palette
 - "mouth": the person's mouth shape and expression (a wide smile, raised cheeks, a pout) vs the Pokemon's mouth and expression; null if the person's expression is neutral
 - "accessory": glasses or other accessories vs eye rings, goggle-like markings, patches around the eyes; null if the person wears none
-Then "overall", 0-10: at a glance, how much does this person look like this Pokemon AS A WHOLE? Be strict — one striking shared feature with everything else different is a 3 or 4, not an 8. Mood barely counts: a calm face fits almost anyone. A distinctive expression is graded under "mouth", not here.
+Then "overall", 0-10: at a glance, how much does this person look like this Pokemon AS A WHOLE, on the same Pokemon-to-person scale? Use the range: the closest panel on the sheet should usually be 6 or more unless truly nothing resembles. Be strict about breadth — one striking shared feature with everything else different is a 3 or 4, not an 8. Mood barely counts: a calm face fits almost anyone. A distinctive expression is graded under "mouth", not here.
 
 For each, "reason": ONE Korean sentence (at most 35 characters) naming the features that graded highest. A mood-only reason is not allowed. Never write any Pokemon name. Never judge the person's body or looks negatively — the words "통통한", "뚱뚱한", "넓은 코", "어색한", "이상한", "못생긴" are forbidden. Never guess who the person is.
 
@@ -636,12 +638,23 @@ Output exactly one JSON object covering all ${count} panels, nothing else:
 export function buildRerankMessages(sheetDataUrl: string, count: number, traits = "") {
   const hint = traits ? `
 An earlier look at this face noted: ${traits}. Use it only if the picture agrees.` : "";
+  // ⚠️ The grader left "mouth" null on every panel for a face with a wide open
+  // smile (2026-11-23, measured twice). Stage 1 already decided whether the
+  // expression is distinctive (it writes no "mouth:" for a neutral face — see
+  // extractTraits), so that decision is passed down as a fact instead of being
+  // re-judged badly.
+  const mouth = /(?:^|;\s*)mouth:\s*([^;]+)/i.exec(traits)?.[1]?.trim();
+  const expression = traits
+    ? mouth
+      ? `\nThe person's expression is distinctive (${mouth}): grade "mouth" 0-3 for EVERY panel.`
+      : `\nThe person's expression is neutral: use null for "mouth".`
+    : "";
   return [
     { role: "system", content: buildRerankSystemPrompt(count) },
     {
       role: "user",
       content: [
-        { type: "text", text: `Grade panels 1-${count} against the face.${hint}` },
+        { type: "text", text: `Grade panels 1-${count} against the face.${hint}${expression}` },
         { type: "image_url", image_url: { url: sheetDataUrl } },
       ],
     },
@@ -689,9 +702,14 @@ export const SINGLE_FEATURE_PENALTY = 4;
  * what actually ranked the pick. A score of 18 (e.g. overall 7, four features
  * at 2-3) reads as 95%; 0 or below reads as 55%.
  */
-export function rubricPercent(score: number): number {
-  const t = Math.min(1, Math.max(0, score / 18));
-  return Math.round(55 + 40 * t);
+export function rubricPercent(score: number, topScore: number = score): number {
+  // ⚠️ RELATIVE TO THIS SCAN'S BEST (2026-11-23). The grader is strict in
+  // absolute terms — a person against Pokemon rarely scores high — so an
+  // absolute mapping labelled a scan's best match ~59%, which reads as "no
+  // match" under "가장 닮은 포켓몬". The best pick maps to 80-95% by its absolute
+  // quality; each other pick drops 2.5 points per point of score behind it.
+  const top = Math.round(80 + 15 * Math.min(1, Math.max(0, topScore / 18)));
+  return Math.max(55, Math.min(top, Math.round(top - 2.5 * (topScore - score))));
 }
 
 /**
@@ -724,7 +742,12 @@ export function rubricScore(g: RubricGrades): number {
   ];
   const sum = features.reduce((x, y) => x + y, 0);
   const breadth = features.filter((v) => v >= 2).length;
-  return g.overall + sum - (breadth < 2 ? SINGLE_FEATURE_PENALTY : 0);
+  // ⚠️ Hair shape + colours alone is the hairstyle, not the person (2026-11-23:
+  // stage 1 matched a smiling avatar to Girafarig and Vileplume on brown hair).
+  // At least one FACE feature — eyes, face shape, or a distinctive mouth —
+  // must be clearly shared, or the same penalty as a single feature applies.
+  const faceShared = [g.eyes, g.face, g.mouth ?? 0].some((v) => v >= 2);
+  return g.overall + sum - (breadth < 2 || !faceShared ? SINGLE_FEATURE_PENALTY : 0);
 }
 
 function grade(v: unknown, max: number): number {

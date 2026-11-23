@@ -9,6 +9,7 @@ import {
   MATCH_SLOTS,
   SINGLE_FEATURE_PENALTY,
   SYSTEM_PROMPT,
+  buildRerankMessages,
   buildRerankSystemPrompt,
   extractTraits,
   normalizePicks,
@@ -52,8 +53,8 @@ test("rerank: graded answers are ordered by the combined score, not the listing"
         // Listed first, but only the glasses match.
         { n: 1, hair: 0, eyes: 0, face: 0, colors: 0, accessory: 3, overall: 6, reason: "안경 테가 눈 무늬와 닮았어요" },
         { n: 2, hair: 2, eyes: 2, face: 1, colors: 2, accessory: 0, overall: 6, reason: "검은 앞머리와 눈매가 닮았어요" },
-        // Lower overall, but two features clearly shared.
-        { n: 3, hair: 2, eyes: 0, face: 0, colors: 2, accessory: 0, overall: 4 },
+        // Lower overall, but two features clearly shared, one of them a face feature.
+        { n: 3, hair: 0, eyes: 2, face: 0, colors: 2, accessory: 0, overall: 4 },
       ],
     },
     4
@@ -134,11 +135,17 @@ test("reasons that deny any resemblance are withheld", () => {
 
 test("percent follows the rubric score: monotone, bounded, not a fixed 2% staircase", () => {
   // Scores from the real 2026-11-17 scan: Gothita 13, Espurr 12, Munna 4, Pansage 2.
-  const ps = [13, 12, 4, 2].map(rubricPercent);
+  const ps = [13, 12, 4, 2].map((x) => rubricPercent(x, 13));
   assert.deepEqual(ps, [...ps].sort((a, b) => b - a));
   assert.ok(ps[0] - ps[1] < ps[1] - ps[2], "a close pair stays close, a big gap shows as a big gap");
-  assert.equal(rubricPercent(-5), 55);
-  assert.equal(rubricPercent(40), 95);
+  assert.equal(rubricPercent(-30, 20), 55);
+  assert.equal(rubricPercent(40, 40), 95);
+});
+
+test("percent: a scan's best match reads as a match even when the grader is strict", () => {
+  // Avatar run: the best panel scored 2 — absolute mapping showed ~59%.
+  assert.ok(rubricPercent(2, 2) >= 80);
+  assert.ok(rubricPercent(20, 20) > rubricPercent(2, 2), "absolute quality still lifts the top");
 });
 
 // ── Distinctive expression (2026-11-17) ─────────────────────────────────────
@@ -187,4 +194,32 @@ test("traits: a neutral mouth slot is dropped like a missing accessory", () => {
     extractTraits({ traits: { hair: "long dark hair", mouth: "neutral", accessory: "none" } }),
     "hair: long dark hair"
   );
+});
+
+
+test("rubric: hair shape + colours without any face feature still takes the penalty", () => {
+  // The avatar case: brown long hair "matched" twice, nothing about the face.
+  const hairOnly = rubricScore({ hair: 3, eyes: 0, face: 1, colors: 3, mouth: null, accessory: null, overall: 3 });
+  const withFace = rubricScore({ hair: 2, eyes: 2, face: 1, colors: 1, mouth: null, accessory: null, overall: 3 });
+  assert.ok(withFace > hairOnly, `face-backed ${withFace} should beat hair-only ${hairOnly}`);
+  assert.equal(hairOnly, 3 + 7 - SINGLE_FEATURE_PENALTY);
+});
+
+test("rubric prompt: colour is graded once, under colors", () => {
+  const p = buildRerankSystemPrompt(8);
+  assert.match(p, /"hair": hairstyle SHAPE/);
+  assert.match(p, /colour belongs to "colors", never here/);
+});
+
+
+test("rerank message: the stage-1 expression is passed down as a fact", () => {
+  const text = (traits: string) =>
+    (buildRerankMessages("data:image/jpeg;base64,AA", 8, traits)[1].content as { type: string; text?: string }[])[0].text!;
+  assert.match(text("hair: bob; mouth: wide open smile; colors: brown"), /expression is distinctive \(wide open smile\): grade "mouth" 0-3 for EVERY panel/);
+  assert.match(text("hair: bob; colors: brown"), /expression is neutral: use null/);
+  assert.doesNotMatch(text(""), /expression/);
+});
+
+test("rubric prompt: grades on the Pokemon-to-person scale", () => {
+  assert.match(buildRerankSystemPrompt(8), /how close a Pokemon CAN come to a person/);
 });

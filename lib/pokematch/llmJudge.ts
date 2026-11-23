@@ -341,7 +341,7 @@ export function picksToMatches(
     // Graded: the number comes from the rubric that ranked it, so rank and
     // percent agree. Ungraded: the embedding z, as before.
     percent: scoreBySlug.has(p.slug)
-      ? rubricPercent(scoreBySlug.get(p.slug)!)
+      ? rubricPercent(scoreBySlug.get(p.slug)!, Math.max(...scoreBySlug.values()))
       : zToPercent(standardized(p.slug), topSz),
     reason: withoutSpeciesNames(p.reason || undefined, pokedex),
     ...(scoreBySlug.has(p.slug) ? { score: scoreBySlug.get(p.slug) } : {}),
