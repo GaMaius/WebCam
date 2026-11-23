@@ -394,7 +394,7 @@ test("traits: extracted as short plain text", () => {
   assert.equal(extractTraits({ traits: "sharp eyes, dark hair", picks: [] }), "sharp eyes, dark hair");
   assert.equal(extractTraits({ traits: ["round face", "soft eyes"] }), "round face, soft eyes");
   assert.equal(extractTraits({ picks: [] }), "");
-  assert.ok(extractTraits({ traits: "x".repeat(500) }).length <= 200);
+  assert.ok(extractTraits({ traits: "x".repeat(500) }).length <= 320);
   assert.ok(!extractTraits({ traits: "<script>" }).includes("<"));
 });
 

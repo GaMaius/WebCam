@@ -162,7 +162,7 @@ export function sanitizeReason(raw: string): string {
  * bug, so it is withheld like any other unusable reason.
  */
 const DENIES_RESEMBLANCE =
-  /(공통점|닮은 점|비슷한 점|유사점)[^.]{0,12}(없|않)|닮지 않|비슷하지 않|찾을 수 없|알 수 없|보이지 않/;
+  /(공통점|닮은 점|비슷한 점|유사점|닮은 특징|비슷한 특징|특징)[^.]{0,12}(없|않)|닮지 않|비슷하지 않|찾을 수 없|알 수 없|보이지 않|거의 없|별로 없|딱히 없/;
 
 /** Whitelists and truncates whatever the browser posted. Everything here ends
  * up inside a prompt, so nothing is passed through on trust. */
@@ -273,9 +273,10 @@ Rules:
 5. Each reason must cite a DIFFERENT feature. Do not reword one observation (e.g. "big eyes", "calm mood") over and over — that is making one pick repeatedly, not several. Spread across hairstyle and hair colour, glasses or other accessories, eye shape, eyebrows, face shape, jawline, skin tone.
 5a. Start from what is MOST visible: hairstyle (bangs, parting, colour), glasses, eye shape, face shape. Glasses are a real feature — Pokemon with eye rings, goggle-like markings or dark patches around the eyes echo them. A calm or neutral expression is common to almost every photo, so it is never enough on its own to choose a species — but a DISTINCTIVE expression is a real feature: a wide open smile, smiling eyes, raised round cheeks, a pout. Record it in the "mouth" slot and match it like any other feature.
 7. Different people must get different results. Base the choice on what is specific to THIS face.
-7c. Commit to the answer. FIRST fill "traits", one short English phrase per slot: "hair" (style and colour, e.g. "straight black bangs"), "eyes" (shape and brows), "face" (shape and proportions), "mouth" (mouth shape and expression, e.g. "wide open smile, raised cheeks", or "neutral" if nothing distinctive), "accessory" (e.g. "square glasses", or "none"), "colors" (hair/skin palette). THEN pick species. Shown the same photo again you should reach the same traits and the same conclusion.
+7c. Commit to the answer. FIRST fill "traits", one short English phrase per slot: "hair" (SHAPE only — length, bangs, parting, volume, e.g. "long straight hair with curtain bangs"; no colour here), "eyes" (shape and brows), "face" (shape and proportions), "mouth" (mouth shape and expression, e.g. "wide open smile, raised cheeks", or "neutral" if nothing distinctive), "accessory" (e.g. "square glasses", or "none"), "colors" (hair colour and skin tone). THEN pick species. Shown the same photo again you should reach the same traits and the same conclusion.
 7e. Also write "traitsKo": the same two or three features as short Korean noun phrases joined by " · " (at most 30 characters), e.g. "검은 일자 앞머리 · 사각 안경 · 갸름한 얼굴". The user sees this, so the same politeness rules as the reasons apply.
-7d. ⚠️ ONE SHARED FEATURE IS NOT RESEMBLANCE. Every pick must share AT LEAST TWO of the trait slots with the face — list them in "match" (slot names: hair, eyes, face, mouth, accessory, colors; mood never counts, and "mouth" counts only when the expression is distinctive). Glasses alone do not make a species with eye rings a match; it must also share the hair, the face shape or the colours. Prefer species that share three. If a species shares only one slot, however striking, leave it out.
+7d. ⚠️ ONE SHARED FEATURE IS NOT RESEMBLANCE. Every pick must share AT LEAST TWO of the trait slots with the face — list them in "match" (slot names: hair, eyes, face, mouth, accessory, colors; mood never counts, and "mouth" counts only when the expression is distinctive). AT LEAST ONE of them must be "eyes", "face" or "mouth": a species that only shares hair and colours resembles the person's hairstyle, not the person (brown hair + a brown Pokemon is one observation, not two). Glasses alone do not make a species with eye rings a match either. Prefer species that share three. If a species shares only one slot, however striking, leave it out.
+7f. Prefer species whose FACE can be held up against a human face — a visible face with eyes and a mouth, and a head shape you can compare (e.g. Kirlia, Lopunny, Riolu, Zorua, Pancham, Meloetta, Braixen). A species whose resemblance is only body colour or a hair-like part of a non-face body (wings, tails, plants) is a weak pick.
 7a. ⚠️ DO NOT DEFAULT TO FAMOUS MASCOTS. Choosing Pikachu, Psyduck, Clefairy, Togepi, Eevee, the starters and similar household-name species BY DEFAULT is the lazy answer, because a vague cute impression fits almost anybody. They are NOT banned: pick one exactly like any other species — when it shares at least two concrete slots with this face (for example the same wide smile and round cheeks, plus the eye shape).
 7b. Let the measured notes steer you where they are decisive. Upturned or sharp eyes suit a sharp-featured species, not a round mascot; a long face suits an elongated design; dark hair suits a dark-coloured species. A round cute species needs a genuinely round soft face to earn the pick.
 8. Write each reason as ONE Korean sentence, at most 45 characters, naming the CONCRETE features in its "match" — ideally two of them (hair, bangs, glasses, eye shape, eyebrows, face shape, jaw, colours). A reason that only describes mood ("차분한 분위기", "고요한 인상") is not allowed. Example: "검은 일자 앞머리와 눈 주위 안경 테가 무늬와 닮았어요"
@@ -581,7 +582,7 @@ export function extractTraits(raw: unknown): string {
       .map(([k, v]) => `${k}: ${v}`)
       .join("; ");
   }
-  return text.replace(/[^A-Za-z0-9 ,.'/:;-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  return text.replace(/[^A-Za-z0-9 ,.'/:;-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 320);
 }
 
 // ─── Stage 2: visual rerank ────────────────────────────────────────────────

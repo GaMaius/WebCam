@@ -184,7 +184,9 @@ const RERANK_TIMEOUT_MS = 30_000;
 export async function rerankPicks(
   faceDataUrl: string,
   picks: JudgePick[],
-  traits = ""
+  traits = "",
+  /** Stage 1's provider ("secondary/direct"); the rerank starts on the other key. */
+  stage1Provider = ""
 ): Promise<RerankOutcome> {
   // Without a rerank, stage 1's own "match" lists are the only breadth signal:
   // picks claiming two or more shared features go first.
@@ -205,6 +207,7 @@ export async function rerankPicks(
         image: sheet.dataUrl,
         count: sheet.slugs.length,
         traits,
+        avoid: stage1Provider.split("/")[0],
       }),
     });
     const data = (await res.json().catch(() => null)) as {

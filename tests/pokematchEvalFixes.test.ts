@@ -58,3 +58,20 @@ test("guards: ungraded picks still get the silhouette cap", () => {
   const capped = applyPickGuards(graded, dex, null, 4, new Set(), true);
   assert.deepEqual(capped.map((p) => p.slug), ["zorua", "absol", "riolu", "vulpix"]);
 });
+
+// ── Batch 2 (avatar test: stage 1 offered Girafarig, Unfezant, Vileplume for a
+// smiling face, all "matched" on brown hair counted as hair AND colors) ──────
+import { SYSTEM_PROMPT, sanitizeReason } from "../lib/pokematch/judgeProtocol.ts";
+
+test("prompt: hair is shape only, and a face slot is required", () => {
+  assert.match(SYSTEM_PROMPT, /"hair" \(SHAPE only/);
+  assert.match(SYSTEM_PROMPT, /AT LEAST ONE of them must be "eyes", "face" or "mouth"/);
+  assert.match(SYSTEM_PROMPT, /7f\. Prefer species whose FACE/);
+});
+
+test("reasons: hedged no-resemblance sentences from production are withheld", () => {
+  for (const r of ["특히 닮은 특징이 거의 없습니다.", "비슷한 특징이 별로 없어요", "딱히 없는 편입니다"]) {
+    assert.equal(sanitizeReason(r), "", r);
+  }
+  assert.equal(sanitizeReason("긴 생머리와 환한 미소가 닮았어요"), "긴 생머리와 환한 미소가 닮았어요");
+});

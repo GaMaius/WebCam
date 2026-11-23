@@ -343,7 +343,7 @@ export function usePokematchScan() {
           // picks' actual artwork side by side and re-sorts them. Stage 1 named
           // species from memory; this is the step that looks at both pictures.
           // Falls back to the stage-1 order on any failure.
-          const reranked = await rerankPicks(image, judged.picks, traits);
+          const reranked = await rerankPicks(image, judged.picks, traits, judged.provider ?? "");
           rerankedPicks = reranked.picks;
           rerankNote = reranked.note;
           result = picksToMatches(reranked.picks, pokedex, candidates, features);

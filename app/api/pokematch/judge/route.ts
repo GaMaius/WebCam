@@ -395,10 +395,12 @@ export async function POST(request: Request) {
     mode?: unknown;
     count?: unknown;
     traits?: unknown;
+    avoid?: unknown;
   };
 
   if (mode === "rerank") {
-    return rerank(configured, image, count, traits);
+    const avoid = (body as { avoid?: unknown }).avoid;
+    return rerank(configured, image, count, traits, typeof avoid === "string" ? avoid : "");
   }
 
   if (!isUsableImage(image)) {
@@ -513,7 +515,9 @@ async function rerank(
   configured: Provider[],
   image: unknown,
   rawCount: unknown,
-  rawTraits: unknown
+  rawTraits: unknown,
+  /** The key stage 1 just used ("primary"/"secondary"), tried LAST here. */
+  avoid = ""
 ) {
   if (!isUsableImage(image)) {
     return NextResponse.json({ error: "missing or oversized sheet image" }, { status: 400 });
@@ -523,13 +527,21 @@ async function rerank(
     return NextResponse.json({ error: "bad panel count" }, { status: 400 });
   }
   const traits =
-    typeof rawTraits === "string" ? rawTraits.replace(/[^A-Za-z0-9 ,.'/-]/g, " ").slice(0, 160) : "";
+    typeof rawTraits === "string" ? rawTraits.replace(/[^A-Za-z0-9 ,.'/:;-]/g, " ").slice(0, 320) : "";
   const messages = buildRerankMessages(image, count, traits.trim());
 
-  // Prefer a different key from the one that most likely served stage 1 —
-  // random start spreads the two calls across buckets on average.
-  const start = Math.floor(Math.random() * configured.length);
-  const order = configured.map((_, i) => configured[(start + i) % configured.length]);
+  // ⚠️ THE OTHER KEY FIRST (2026-11-23, measured). One scan's two calls on the
+  // same key left tpm=589/8000 — that key could not serve another scan for a
+  // minute. Stage 1 says which key it used; the rerank starts on the other, so
+  // each key carries one call per scan and two scans a minute fit. Falls back
+  // to a random start when stage 1 didn't say (or there is one key).
+  const preferred = configured.filter((p) => p.label !== avoid);
+  const rest = configured.filter((p) => p.label === avoid);
+  const start = Math.floor(Math.random() * Math.max(1, preferred.length));
+  const order = [
+    ...preferred.map((_, i) => preferred[(start + i) % preferred.length]),
+    ...rest,
+  ];
   const failures: { label: string; error: string; detail?: string }[] = [];
 
   for (const provider of order) {
