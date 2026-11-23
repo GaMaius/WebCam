@@ -14,6 +14,7 @@ import {
   normalizePicks,
   sanitizeCandidates,
   summarizeRateLimit,
+  tpmHeadroom,
   resolveJudgeModel,
   upstreamErrorCode,
   unresolvedNames,
@@ -135,6 +136,11 @@ interface CallPlan {
    * 500-token budget in it. "none" is the off switch. */
   reasoning: "none" | "default";
   maxTokens: number;
+  /** ⚠️ Per plan, not global (2026-11-23). Generation (stage 1) samples at 0.7
+   * on purpose — see the long note in callProvider. GRADING must not: the same
+   * fixed sheet graded twice at 0.7 gave Kirlia 19 and then 13 points, enough
+   * to flip close calls. A measuring step wants the same answer every time. */
+  temperature: number;
 }
 
 /**
@@ -159,13 +165,20 @@ interface CallPlan {
  * is ~120 tokens and eight of them are ~1,000 — the 300 this used to run at
  * was quietly truncating them.
  */
-const DIRECT: CallPlan = { label: "direct", reasoning: "none", maxTokens: 1400 };
+// ⚠️ 1400 → 900 (2026-11-23). Measured on qwen3.8: 263–337 completion tokens
+// for eight Korean reasons + traits (its tokenizer handles Korean far better
+// than qwen3.6's 2.7 tokens/char). The reservation is charged against the
+// per-minute budget used or not, so the extra 500 only bought 429s.
+const DIRECT: CallPlan = { label: "direct", reasoning: "none", maxTokens: 900, temperature: 0.7 };
 
 /** The fallback, and the last chance for the deliberate path. 5,600 is the most
  * that fits: 2,308 prompt + 5,600 = 7,908, just under the 8K per-minute cap.
  * If this still comes back finish=length, thinking simply does not terminate on
  * this task and the plan should be deleted rather than budgeted for again. */
-const DELIBERATE: CallPlan = { label: "think", reasoning: "default", maxTokens: 5600 };
+// 5600 → 2400 (2026-11-23): on qwen3.8 "default" returns no reasoning tokens
+// (Groq docs; measured completion 326), and 5600 + a 2.6K prompt alone
+// exceeded the 8K per-minute budget.
+const DELIBERATE: CallPlan = { label: "think", reasoning: "default", maxTokens: 2400, temperature: 0.7 };
 
 async function callProvider(
   provider: Provider,
@@ -187,7 +200,7 @@ async function callProvider(
     // only way to reach them. The cost is honest: some scans miss. For a
     // for-fun app, occasionally excellent beats reliably bland, and re-rolling
     // is cheap now that requests no longer blow the per-minute cap.
-    temperature: 0.7,
+    temperature: plan.temperature,
     // ⚠️ RESERVED, NOT MEASURED, and it covers REASONING PLUS THE ANSWER.
     // Groq charges the full amount against the per-minute budget whether the
     // model uses it or not, so this is a capacity decision, not a safety
@@ -280,7 +293,7 @@ async function attempt(
         // Sanitized: which limit tripped and how long to wait. Without this a
         // 429 can't be told apart from an exhausted daily budget, and the two
         // need opposite fixes.
-        detail: summarizeRateLimit(raw, res.headers.get("retry-after")),
+        detail: summarizeRateLimit(raw, res.headers.get("retry-after"), res.headers),
       };
     }
     // ⚠️ Carry the provider's error code to ?debug. A bare "judge_unavailable"
@@ -299,7 +312,10 @@ async function attempt(
   // pool, which is what the numbered list used to do.
   const picks = normalizePicks(parsed, candidates);
   const u = payload?.usage;
-  const tokens = u ? `prompt=${u.prompt_tokens} completion=${u.completion_tokens}` : undefined;
+  const headroom = tpmHeadroom(res.headers);
+  const tokens = u
+    ? `prompt=${u.prompt_tokens} completion=${u.completion_tokens}${headroom ? ` ${headroom}` : ""}`
+    : undefined;
 
   if (picks.length === 0) {
     console.error(
@@ -489,7 +505,9 @@ export async function POST(request: Request) {
  * stage-1 call just used — see the max_completion_tokens note above. */
 // 1300: the answer is now a graded rubric (6 grades + a reason per panel),
 // measured at roughly 50 tokens a panel before the reason on qwen3.8.
-const RERANK_PLAN: CallPlan = { label: "rerank", reasoning: "none", maxTokens: 1300 };
+// 1300 → 900 (2026-11-23): measured 524–533 completion tokens for eight graded
+// panels with reasons. Temperature 0.1: this call MEASURES (see CallPlan).
+const RERANK_PLAN: CallPlan = { label: "rerank", reasoning: "none", maxTokens: 900, temperature: 0.1 };
 
 async function rerank(
   configured: Provider[],
@@ -535,7 +553,7 @@ async function rerank(
         error: res.status === 429 ? "rate_limited_upstream" : "judge_unavailable",
         detail:
           res.status === 429
-            ? summarizeRateLimit(raw, res.headers.get("retry-after"))
+            ? summarizeRateLimit(raw, res.headers.get("retry-after"), res.headers)
             : upstreamErrorCode(res.status, raw),
       });
       continue;
@@ -560,7 +578,11 @@ async function rerank(
       order: ranked,
       model: provider.model,
       provider: `${provider.label}/${RERANK_PLAN.label}`,
-      usage: u ? `prompt=${u.prompt_tokens} completion=${u.completion_tokens}` : undefined,
+      usage: u
+        ? `prompt=${u.prompt_tokens} completion=${u.completion_tokens}${
+            tpmHeadroom(res.headers) ? ` ${tpmHeadroom(res.headers)}` : ""
+          }`
+        : undefined,
     });
   }
 

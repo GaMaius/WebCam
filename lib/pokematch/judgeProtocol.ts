@@ -206,16 +206,46 @@ export function isUsableImage(value: unknown): value is string {
  * per-minute burst cap and a spent daily budget look identical but need
  * opposite fixes, and guessing between them cost a round of debugging.
  */
-export function summarizeRateLimit(body: string, retryAfter: string | null): string {
+export function summarizeRateLimit(
+  body: string,
+  retryAfter: string | null,
+  headers?: HeaderReader
+): string {
   const kind = /\b(?:tokens|requests) per (?:minute|day)\b/i.exec(body)?.[0];
-  const numbers = /Limit (\d+), Used (\d+), Requested (\d+)/i.exec(body);
+  // ⚠️ Tolerant on purpose (2026-11-23): a production 429 for qwen3.8 yielded
+  // only "tokens_per_minute" — the old exact "Limit N, Used N, Requested N"
+  // pattern no longer matched, so the one number that diagnoses a 429 was lost.
+  const numbers = /Limit\W*([\d,]+)\D+?Used\W*([\d,]+)\D+?Requested\W*([\d,]+)/i.exec(body);
   const wait = retryAfter ?? /try again in ([\d.]+m?[\d.]*s?)/i.exec(body)?.[1];
+  const n = (s: string) => s.replace(/,/g, "");
 
   const parts: string[] = [];
   if (kind) parts.push(kind.toLowerCase().replace(/\s+/g, "_"));
-  if (numbers) parts.push(`limit=${numbers[1]},used=${numbers[2]},requested=${numbers[3]}`);
+  if (numbers) parts.push(`limit=${n(numbers[1])},used=${n(numbers[2])},requested=${n(numbers[3])}`);
   if (wait) parts.push(`retry_after=${wait}`);
+  const tpm = tpmHeadroom(headers);
+  if (tpm) parts.push(tpm);
   return parts.join(" ") || "unspecified";
+}
+
+/** Anything with a Headers-style get(). */
+export interface HeaderReader {
+  get(name: string): string | null;
+}
+
+/**
+ * The provider's own per-minute token accounting, from the x-ratelimit-*
+ * headers Groq sends on EVERY response (documented; the body format is not).
+ * "tpm=remaining/limit reset=…" — the one line that tells a per-minute squeeze
+ * from a daily cap, measured instead of inferred. "" when absent.
+ */
+export function tpmHeadroom(headers: HeaderReader | undefined): string {
+  if (!headers) return "";
+  const limit = headers.get("x-ratelimit-limit-tokens");
+  const remaining = headers.get("x-ratelimit-remaining-tokens");
+  const reset = headers.get("x-ratelimit-reset-tokens");
+  if (!limit && !remaining) return "";
+  return `tpm=${remaining ?? "?"}/${limit ?? "?"}${reset ? ` reset=${reset}` : ""}`;
 }
 
 /**

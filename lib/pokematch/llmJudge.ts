@@ -318,7 +318,8 @@ export function picksToMatches(
     pokedex,
     features,
     graded ? picks.length : PICK_COUNT,
-    familiar
+    familiar,
+    !graded
   );
   picks = guarded;
 

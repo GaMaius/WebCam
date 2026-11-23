@@ -193,7 +193,13 @@ export function applyPickGuards(
   pokedex: Record<string, PokedexEntry>,
   features: FaceFeatures | null,
   want: number,
-  familiar: Set<string> = new Set()
+  familiar: Set<string> = new Set(),
+  /** false for GRADED picks: the rubric order is the verdict, so the
+   * silhouette cap and the reworded-reason check may not reorder it (a pick
+   * graded second must not drop below a rubric miss because two earlier picks
+   * share its body shape). Reasons that contradict the face are still
+   * blanked — that is about the sentence, not the order. */
+  demote = true
 ): GuardablePick[] {
   const shapeCount = new Map<string, number>();
 
@@ -219,7 +225,7 @@ export function applyPickGuards(
       const repeats = cleaned.reason
         ? reasonsUsed.some((r) => reasonOverlap(r, cleaned.reason) >= MAX_REASON_OVERLAP)
         : false;
-      if (repeats || (shape && used >= MAX_PER_SHAPE)) {
+      if (demote && (repeats || (shape && used >= MAX_PER_SHAPE))) {
         skipped.push(cleaned);
         continue;
       }
