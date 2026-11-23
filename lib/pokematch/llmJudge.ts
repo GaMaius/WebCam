@@ -7,7 +7,13 @@
 // vision model — that's the feature. The intro modal says so; keep it saying so.
 
 import { zToPercent, type PokematchCandidate, type PokematchMatch, type PokedexEntry } from "./matcher";
-import { PICK_COUNT, hasVisibleFeature, preferBroadMatches, rubricPercent } from "./judgeProtocol";
+import {
+  PICK_COUNT,
+  hasVisibleFeature,
+  isHedgedReason,
+  preferBroadMatches,
+  rubricPercent,
+} from "./judgeProtocol";
 import { applyPickGuards } from "./pickGuards";
 import { buildCuratedPool } from "./curatedPool";
 import type { FaceFeatures } from "./faceFeatures";
@@ -159,8 +165,11 @@ export async function judgeCandidates(
 export function pickReason(rerank: string | undefined, stage1: string | undefined): string {
   const a = rerank?.trim() ?? "";
   const b = stage1?.trim() ?? "";
-  if (a && hasVisibleFeature(a)) return a;
+  // A hedged rerank reason ("…만 닮았어요", "…지만 …다릅니다") loses to a
+  // feature-naming stage-1 reason; it still beats having nothing.
+  if (a && hasVisibleFeature(a) && !isHedgedReason(a)) return a;
   if (b && hasVisibleFeature(b)) return b;
+  if (a && hasVisibleFeature(a)) return a;
   return a || b;
 }
 

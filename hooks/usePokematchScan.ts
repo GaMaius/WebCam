@@ -16,7 +16,14 @@ import {
   type PokematchCandidate,
   type PokematchMatch,
 } from "@/lib/pokematch/matcher";
-import { describeFaceFeatures, extractFaceFeatures, type FaceFeatures } from "@/lib/pokematch/faceFeatures";
+import {
+  describeFaceFeatures,
+  extractFaceFeatures,
+  measureExpression,
+  type BlendshapeScore,
+  type FaceFeatures,
+} from "@/lib/pokematch/faceFeatures";
+import { withMeasuredExpression } from "@/lib/pokematch/judgeProtocol";
 import { judgeCandidates, picksToMatches, rerankPicks } from "@/lib/pokematch/llmJudge";
 import { buildCuratedPool, buildJudgeAllowlist } from "@/lib/pokematch/curatedPool";
 import { assembleDisplayed } from "@/lib/pokematch/assembleResult";
@@ -343,7 +350,14 @@ export function usePokematchScan() {
           // picks' actual artwork side by side and re-sorts them. Stage 1 named
           // species from memory; this is the step that looks at both pictures.
           // Falls back to the stage-1 order on any failure.
-          const reranked = await rerankPicks(image, judged.picks, traits, judged.provider ?? "");
+          // The measured expression (blendshapes) decides whether the grader
+          // compares the mouth — not stage 1's sampled "mouth:" trait.
+          const reranked = await rerankPicks(
+            image,
+            judged.picks,
+            withMeasuredExpression(traits, features?.expression),
+            judged.provider ?? ""
+          );
           rerankedPicks = reranked.picks;
           rerankNote = reranked.note;
           result = picksToMatches(reranked.picks, pokedex, candidates, features);
@@ -539,7 +553,12 @@ export function usePokematchScan() {
         // Held in an object rather than a `let`: it's written from inside the
         // rAF callback, which TypeScript's flow analysis can't see, so a plain
         // local would be narrowed to `null` after the await below.
-        const last: { landmarks: Landmark[] | null; w: number; h: number } = {
+        const last: {
+          landmarks: Landmark[] | null;
+          blendshapes?: BlendshapeScore[];
+          w: number;
+          h: number;
+        } = {
           landmarks: null,
           w: 0,
           h: 0,
@@ -560,6 +579,9 @@ export function usePokematchScan() {
                 box = squareCrop(lm, vw, vh);
                 faceAspectRef.current = computeFaceAspect(lm);
                 last.landmarks = lm;
+                // Same frame as the landmarks, so the measured expression and
+                // the judge image show the same moment.
+                last.blendshapes = res.faceBlendshapes?.[0]?.categories;
                 last.w = vw;
                 last.h = vh;
               }
@@ -592,7 +614,10 @@ export function usePokematchScan() {
         setPhase("analyzing");
         // Measure before awaiting the judge so the descriptors come from the
         // same moment as the embedding, not from a later (moved) frame.
-        const features = last.landmarks ? measureFace(video, last.landmarks, last.w, last.h) : null;
+        const measured = last.landmarks ? measureFace(video, last.landmarks, last.w, last.h) : null;
+        const features = measured
+          ? { ...measured, expression: measureExpression(last.blendshapes) }
+          : null;
         const image = last.landmarks ? captureJudgeImage(video, last.landmarks, last.w, last.h) : null;
         await rank(meanEmbedding(embeddings), gallery, pokedex, features, image);
         runningRef.current = false;
@@ -636,11 +661,13 @@ export function usePokematchScan() {
         if (!iw || !ih) throw new Error("이미지 크기를 읽을 수 없습니다.");
 
         let landmarks: Landmark[] | undefined;
+        let blendshapes: BlendshapeScore[] | undefined;
         try {
           const res = landmarker.detectForVideo
             ? landmarker.detectForVideo(image, performance.now())
             : landmarker.detect(image);
           landmarks = res.faceLandmarks?.[0];
+          blendshapes = res.faceBlendshapes?.[0]?.categories;
         } catch {
           try {
             landmarks = landmarker.detect(image).faceLandmarks?.[0];
@@ -664,7 +691,8 @@ export function usePokematchScan() {
         setProgress(1);
 
         setPhase("analyzing");
-        const features = landmarks ? measureFace(image, landmarks, iw, ih) : null;
+        const measured = landmarks ? measureFace(image, landmarks, iw, ih) : null;
+        const features = measured ? { ...measured, expression: measureExpression(blendshapes) } : null;
         const judgeImage = landmarks ? captureJudgeImage(image, landmarks, iw, ih) : null;
         await rank(embedding, gallery, pokedex, features, judgeImage);
         runningRef.current = false;

@@ -94,6 +94,57 @@ export interface FaceFeatures {
   /** 0-1 relative luminance of the hair sample. Low = dark hair. */
   hairBrightness: number;
   lipHex: string;
+  /** Measured from the landmarker's ARKit blendshapes (measureExpression),
+   * when the scan had them. Absent for older callers. */
+  expression?: MeasuredExpression;
+}
+
+/** One frame's ARKit blendshape scores, as MediaPipe reports them. */
+export interface BlendshapeScore {
+  categoryName?: string;
+  displayName?: string;
+  score: number;
+}
+
+export interface MeasuredExpression {
+  label: "neutral" | "smile" | "wide open smile" | "open mouth" | "pout";
+  smile: number;
+  jawOpen: number;
+}
+
+/**
+ * The expression, measured — not judged.
+ *
+ * ⚠️ WHY (2026-11-23, eval loop): whether the grader compared the mouth at all
+ * depended on stage 1 happening to write a "mouth:" trait, and at
+ * temperature 0.7 it wrote "wide open smile" for one run of a smiling face and
+ * nothing for the next. The landmarker the scan already runs reports ARKit
+ * blendshapes (outputFaceBlendshapes is on in lib/faceLandmarker.ts), so a
+ * smile is a number, not a coin flip.
+ *
+ * Thresholds: ARKit smile scores sit near 0-0.15 at rest and 0.5-0.9 for a
+ * broad smile; 0.35 is a clearly visible smile. jawOpen 0.2 separates a
+ * parted smile from a closed one.
+ */
+export function measureExpression(categories: BlendshapeScore[] | undefined): MeasuredExpression | undefined {
+  if (!categories?.length) return undefined;
+  const get = (name: string) =>
+    categories.find((c) => (c.categoryName || c.displayName) === name)?.score ?? 0;
+  const smile = (get("mouthSmileLeft") + get("mouthSmileRight")) / 2;
+  const jawOpen = get("jawOpen");
+  const pucker = get("mouthPucker");
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const label: MeasuredExpression["label"] =
+    smile >= 0.35
+      ? jawOpen >= 0.2
+        ? "wide open smile"
+        : "smile"
+      : jawOpen >= 0.35
+      ? "open mouth"
+      : pucker >= 0.5
+      ? "pout"
+      : "neutral";
+  return { label, smile: round2(smile), jawOpen: round2(jawOpen) };
 }
 
 export interface RgbSample {
@@ -308,6 +359,9 @@ export function describeFaceFeatures(f: FaceFeatures): string {
     `skin ${f.skin.hex} ITA ${f.skin.ita}deg, undertone ${f.skin.undertone}`,
     `hair ${f.hairHex} brightness ${f.hairBrightness} (0 = black, 1 = blond)`,
     `lips ${f.lipHex}`,
+    ...(f.expression
+      ? [`expression ${f.expression.label} (measured: smile ${f.expression.smile}, jaw open ${f.expression.jawOpen})`]
+      : []),
   ].join("\n");
 }
 

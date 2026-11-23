@@ -75,3 +75,65 @@ test("reasons: hedged no-resemblance sentences from production are withheld", ()
   }
   assert.equal(sanitizeReason("긴 생머리와 환한 미소가 닮았어요"), "긴 생머리와 환한 미소가 닮았어요");
 });
+
+// ── Batch 4: the expression is measured (blendshapes), not sampled ──────────
+import { describeFaceFeatures, measureExpression } from "../lib/pokematch/faceFeatures.ts";
+import { withMeasuredExpression } from "../lib/pokematch/judgeProtocol.ts";
+
+const bs = (o: Record<string, number>) => Object.entries(o).map(([categoryName, score]) => ({ categoryName, score }));
+
+test("expression: blendshapes map to a label", () => {
+  assert.equal(measureExpression(bs({ mouthSmileLeft: 0.8, mouthSmileRight: 0.7, jawOpen: 0.4 }))?.label, "wide open smile");
+  assert.equal(measureExpression(bs({ mouthSmileLeft: 0.5, mouthSmileRight: 0.45, jawOpen: 0.05 }))?.label, "smile");
+  assert.equal(measureExpression(bs({ mouthSmileLeft: 0.1, mouthSmileRight: 0.1, jawOpen: 0.5 }))?.label, "open mouth");
+  assert.equal(measureExpression(bs({ mouthPucker: 0.7 }))?.label, "pout");
+  assert.equal(measureExpression(bs({ mouthSmileLeft: 0.05, mouthSmileRight: 0.08, jawOpen: 0.03 }))?.label, "neutral");
+  assert.equal(measureExpression(undefined), undefined);
+});
+
+test("expression: the measurement overrides stage 1's sampled mouth trait", () => {
+  // The real run: a smiling avatar, stage 1 wrote no "mouth:" at all.
+  const stage1 = "hair: long straight hair; eyes: happy closed eyes; colors: brown hair";
+  assert.equal(
+    withMeasuredExpression(stage1, { label: "wide open smile" }),
+    "hair: long straight hair; eyes: happy closed eyes; colors: brown hair; mouth: wide open smile"
+  );
+  // And the other way: stage 1 imagined a smile on a neutral face.
+  assert.equal(withMeasuredExpression("hair: bob; mouth: slight smile", { label: "neutral" }), "hair: bob");
+  assert.equal(withMeasuredExpression("hair: bob; mouth: slight smile", undefined), "hair: bob; mouth: slight smile");
+});
+
+test("expression: shows up in the measured notes sent to stage 1, in English", () => {
+  const f = {
+    shape: "oval", lengthToWidth: 1.2, jawAngle: 100, thirds: [1, 1, 1], jawToCheek: 0.8, foreheadToCheek: 0.9,
+    eyeOpenness: 0.3, eyeWidthRatio: 0.2, eyeSpacing: 1, eyeSlant: 2, browHeight: 3, browAngle: 4,
+    noseWidthRatio: 0.28, mouthWidthRatio: 0.5, lipFullness: 0.3,
+    skin: { hex: "#dfb1b0", ita: 60, itaCategory: "light", undertone: "cool" },
+    hairHex: "#333333", hairBrightness: 0.2, lipHex: "#a66064",
+    expression: { label: "wide open smile", smile: 0.75, jawOpen: 0.4 },
+  } as unknown as Parameters<typeof describeFaceFeatures>[0];
+  const text = describeFaceFeatures(f);
+  assert.match(text, /expression wide open smile \(measured: smile 0\.75, jaw open 0\.4\)/);
+  assert.ok(!/[가-힣]/.test(text));
+});
+
+// ── Hedged rerank reasons (measured in production, 2026-11-23) ─────────────
+import { isHedgedReason, buildRerankSystemPrompt } from "../lib/pokematch/judgeProtocol.ts";
+
+test("reasons: the grader's lukewarm sentences are recognised as hedged", () => {
+  for (const r of [
+    "긴 꼬리만 머리카락과 닮았어요.",
+    "웃는 입모양이 비슷하지만 색이 다릅니다.",
+    "흰 털만 살짝 닮았어요.",
+    "긴 머리 형태가 닮았지만 색이 다릅니다.",
+  ]) {
+    assert.equal(isHedgedReason(r), true, r);
+  }
+  for (const r of ["둥근 얼굴과 활짝 웃는 입이 닮았어요.", "갈색 긴 생머리와 환한 웃음이 닮았어요"]) {
+    assert.equal(isHedgedReason(r), false, r);
+  }
+});
+
+test("rerank prompt: reasons are phrased as what is shared", () => {
+  assert.match(buildRerankSystemPrompt(8), /phrased as what they SHARE/);
+});

@@ -629,7 +629,7 @@ Per-feature grades, 0-3 (0 = nothing in common, 1 = slight, 2 = clear, 3 = strik
 - "accessory": glasses or other accessories vs eye rings, goggle-like markings, patches around the eyes; null if the person wears none
 Then "overall", 0-10: at a glance, how much does this person look like this Pokemon AS A WHOLE, on the same Pokemon-to-person scale? Use the range: the closest panel on the sheet should usually be 6 or more unless truly nothing resembles. Be strict about breadth — one striking shared feature with everything else different is a 3 or 4, not an 8. Mood barely counts: a calm face fits almost anyone. A distinctive expression is graded under "mouth", not here.
 
-For each, "reason": ONE Korean sentence (at most 35 characters) naming the features that graded highest. A mood-only reason is not allowed. Never write any Pokemon name. Never judge the person's body or looks negatively — the words "통통한", "뚱뚱한", "넓은 코", "어색한", "이상한", "못생긴" are forbidden. Never guess who the person is.
+For each, "reason": ONE Korean sentence (at most 35 characters) naming the features that graded highest, phrased as what they SHARE — no "…지만" (but) or "…만" (only) qualifiers; a weak match simply gets a low grade. A mood-only reason is not allowed. Never write any Pokemon name. Never judge the person's body or looks negatively — the words "통통한", "뚱뚱한", "넓은 코", "어색한", "이상한", "못생긴" are forbidden. Never guess who the person is.
 
 Output exactly one JSON object covering all ${count} panels, nothing else:
 {"scores":[{"n":1,"hair":2,"eyes":1,"face":0,"mouth":null,"colors":2,"accessory":null,"overall":5,"reason":"..."}]}`;
@@ -933,4 +933,38 @@ export function extractTraitsKo(raw: unknown): string {
   const text = Array.isArray(t) ? t.join(" · ") : typeof t === "string" ? t : "";
   const clean = sanitizeReason(text.replace(/\s+/g, " "));
   return clean.length <= 40 ? clean : "";
+}
+
+
+/**
+ * The traits string the grader sees, with the "mouth:" entry set from the
+ * MEASURED expression when there is one: removed for a neutral face, written
+ * for a distinctive one. buildRerankMessages turns that entry into the
+ * "grade mouth for every panel" / "use null" instruction, so this is what
+ * decides whether a smile is compared at all. Without a measurement the
+ * stage-1 traits pass through unchanged.
+ */
+export function withMeasuredExpression(traits: string, expression?: { label: string }): string {
+  if (!expression) return traits;
+  const parts = traits
+    .split(";")
+    .map((p) => p.trim())
+    .filter((p) => p && !/^mouth:/i.test(p));
+  if (expression.label !== "neutral") parts.push(`mouth: ${expression.label}`);
+  return parts.join("; ");
+}
+
+
+/**
+ * A reason that qualifies itself — "긴 꼬리만 머리카락과 닮았어요" (only the
+ * tail resembles hair), "비슷하지만 색이 다릅니다" (similar, but the colour
+ * differs). The grader writes these for panels it scored low (2026-11-23,
+ * measured). Not false and not demeaning, so not withheld outright — but under
+ * "가장 닮은 포켓몬" a lukewarm sentence reads as a shrug, so pickReason prefers
+ * stage 1's positive reason over one of these.
+ */
+export function isHedgedReason(reason: string): boolean {
+  // "X만 …닮" — the particle 만 (only), then up to a few words before the verb.
+  // Requires a space after 만 so 만큼/만화 don't count.
+  return /[가-힣]만\s+[^.]{0,14}?(닮|비슷|유사)|지만|다릅니다|다르지만|아쉽/.test(reason);
 }
