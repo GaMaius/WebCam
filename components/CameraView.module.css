@@ -2,6 +2,15 @@
   position: relative;
   width: 100%;
   aspect-ratio: 3 / 4;
+  /* Some Android System WebView builds don't apply `aspect-ratio`. Without a
+     height the stage then collapses to a thin strip and the camera shows as a
+     black bar (the stream is fine — only the box is flat). Give the height
+     explicitly from the viewport as well: the shell is capped at 720px with
+     18px padding each side, so below 720px the stage is `100vw - 36px` wide,
+     and 4/3 of that is its 3:4 height. When both height and aspect-ratio are
+     set the explicit height wins everywhere, so modern engines render the same
+     box and old WebViews stop collapsing. */
+  height: calc((100vw - 36px) * 4 / 3);
   max-height: 68vh;
   background: #14160f;
   border: 2px solid var(--border-strong);
@@ -13,6 +22,8 @@
 @media (min-width: 720px) {
   .stage {
     aspect-ratio: 4 / 3;
+    /* Shell is 720px wide max, minus 18px padding each side → 684px stage. */
+    height: calc((720px - 36px) * 3 / 4);
   }
 }
 
